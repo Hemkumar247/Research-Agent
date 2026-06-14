@@ -34,6 +34,9 @@ export async function generateText(prompt: string, options?: {
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
+    if (response.status === 429) {
+      setGeminiExhausted(true);
+    }
     throw new Error(`Gemini API error [${response.status}]: ${JSON.stringify(err)}`);
   }
 
@@ -41,6 +44,28 @@ export async function generateText(prompt: string, options?: {
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) throw new Error('Gemini returned an empty response.');
   return text;
+}
+
+// Global state to track Gemini API quota status (survives hot-reloads if attached to globalThis)
+const globalForGemini = globalThis as unknown as {
+  isGeminiQuotaExceeded?: boolean;
+  quotaExceededTime?: number;
+};
+
+function setGeminiExhausted(status: boolean) {
+  globalForGemini.isGeminiQuotaExceeded = status;
+  globalForGemini.quotaExceededTime = status ? Date.now() : 0;
+}
+
+export function isGeminiExhausted(): boolean {
+  if (globalForGemini.isGeminiQuotaExceeded && globalForGemini.quotaExceededTime) {
+    // Keep it marked as exhausted for 5 minutes after a 429
+    if (Date.now() - globalForGemini.quotaExceededTime < 300000) {
+      return true;
+    }
+    setGeminiExhausted(false);
+  }
+  return false;
 }
 
 /**
